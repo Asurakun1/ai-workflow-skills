@@ -414,6 +414,39 @@ def test_axis_routing_and_round_clamping():
     assert phases_low[0] == "Round 1/1 — Deterministic Gate"
 
 
+def test_reviewer_prompts_evaluate_working_tree_not_historical_commits():
+    async def handler(role, prompt, schema, model, call_idx):
+        if role == "Spec Reviewer R1":
+            return {"axis": "Spec", "blocking": [], "advisory": []}
+        if role == "Standards Reviewer R1":
+            return {"axis": "Standards", "blocking": [], "advisory": []}
+        if role == "Security Reviewer R1":
+            return {"axis": "Security", "blocking": [], "advisory": []}
+        raise AssertionError(f"Unexpected agent role: {role}")
+
+    result, calls, _, _, _ = _run_review_loop(
+        {
+            "fixed_point": "HEAD~1",
+            "spec_path": "SPEC.md",
+            "verify_cmd": "",
+            "include_security": True,
+        },
+        handler,
+    )
+
+    assert result["status"] == "PASSED"
+    assert sorted(c["role"] for c in calls) == [
+        "Security Reviewer R1",
+        "Spec Reviewer R1",
+        "Standards Reviewer R1",
+    ]
+    for call in calls:
+        prompt = call["prompt"]
+        assert "Working-tree rule: ALWAYS evaluate the current working tree state on disk" in prompt
+        assert "Never classify an issue as `blocking` solely because a working-tree fix has not been committed yet" in prompt
+        assert "git diff --merge-base HEAD~1" in prompt
+
+
 def test_skill_contract_and_guide_parity():
     skill = SKILL_PATH.read_text(encoding="utf-8")
     py_src = SCRIPT_PATH.read_text(encoding="utf-8")

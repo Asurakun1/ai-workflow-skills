@@ -56,6 +56,14 @@ def create_python_blocking_bug(base: pathlib.Path) -> pathlib.Path:
         "    assert get_user_by_email(_db(), 'alice@example.com') == (1, 'alice@example.com')\n",
         encoding="utf-8",
     )
+    (repo / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["."]\n',
+        encoding="utf-8",
+    )
+    (repo / ".gitignore").write_text(
+        "__pycache__/\n*.pyc\n.pytest_cache/\n",
+        encoding="utf-8",
+    )
     _commit(repo, "Initial baseline matching SPEC.md")
 
     # Feature commit introduces both a SQL injection and a spec violation (blank email accepted)
