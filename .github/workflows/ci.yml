@@ -1,0 +1,60 @@
+name: CI — Skill Tests, Lint & Installer Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install test & lint tools
+        run: python -m pip install pytest ruff
+
+      - name: Ruff lint
+        run: ruff check skills tests
+
+      - name: Run Layer 1 & 2 deterministic tests
+        run: python -m pytest tests/test_review_loop_unit.py -v
+
+      - name: Smoke-test throwaway repo generator (Layer 3)
+        shell: python
+        run: |
+          import os, pathlib, subprocess, tempfile
+          out = pathlib.Path(tempfile.mkdtemp(prefix="smoke-repos-"))
+          subprocess.check_call(["python", "tests/smoke/create_smoke_repos.py", "--out", str(out)])
+          expected = ["01-python-blocking-bug", "02-node-custom-standards", "03-bare-no-tests"]
+          for name in expected:
+              repo = out / name
+              assert (repo / ".git").is_dir(), f"missing .git in {repo}"
+              diff = subprocess.check_output(["git", "diff", "--merge-base", "HEAD~1", "--stat"], cwd=repo, text=True)
+              assert diff.strip(), f"empty HEAD~1 diff in {repo}"
+          print("All 3 smoke repos generated with non-empty HEAD~1 diffs.")
+
+      - name: Installer dry-run (Ubuntu)
+        if: runner.os == 'Linux'
+        run: bash install.sh --dry-run
+
+      - name: Installer dry-run (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: pwsh -File install.ps1 -DryRun
