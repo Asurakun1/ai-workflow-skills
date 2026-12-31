@@ -158,11 +158,36 @@ Save the script below verbatim to `<install-root>/review-loop/scripts/review_loo
 
 ```python
 import json
+import re
 
 # ---------------------------------------------------------------------------
 # Configuration (passed via run_workflow Args)
 # ---------------------------------------------------------------------------
-FIXED_POINT = str(args["fixed_point"]).strip()
+_FIXED_POINT_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._/@~^+-]*\Z")
+
+
+def validate_fixed_point(value) -> str:
+    if not isinstance(value, str) or "\n" in value or "\r" in value:
+        raise ValueError(
+            f"Invalid fixed_point {value!r}: must be a single-line safe git ref string."
+        )
+    ref = value.strip()
+    if (
+        not ref
+        or not _FIXED_POINT_RE.fullmatch(ref)
+        or ".." in ref
+        or "//" in ref
+        or ref.endswith("/")
+        or ref.endswith(".lock")
+    ):
+        raise ValueError(
+            f"Invalid fixed_point {value!r}: must start with an alphanumeric character, "
+            "contain only [A-Za-z0-9._/@~^+-], and omit '..', '//', trailing '/', or '.lock'."
+        )
+    return ref
+
+
+FIXED_POINT = validate_fixed_point(args["fixed_point"])
 SPEC_PATH = str(args.get("spec_path") or "").strip()
 VERIFY_CMD = str(args.get("verify_cmd") or "").strip()
 INCLUDE_SECURITY = bool(args.get("include_security", False))
@@ -275,13 +300,14 @@ def build_review_axes():
         f"from `git log {FIXED_POINT}..HEAD --oneline`.\n"
         f"Working-tree rule: ALWAYS evaluate the current working tree state on disk "
         f"(NOT historical committed snapshots in `{FIXED_POINT}..HEAD` that have "
-        f"already been fixed in the working tree). Never classify an issue as "
-        f"`blocking` solely because a working-tree fix has not been committed yet "
-        f"(note uncommitted fixes as `advisory` at most). If "
-        f"`git diff --merge-base {FIXED_POINT}` is empty and there are no untracked "
-        f"files, check the current on-disk contents of files touched in "
-        f"`{FIXED_POINT}..HEAD` and report zero `blocking` findings when the working "
-        f"tree satisfies this axis.\n"
+        f"already been fixed in the working tree, unless an axis-specific exception "
+        f"below applies). Never classify an issue as `blocking` solely because a "
+        f"working-tree fix has not been committed yet (note uncommitted fixes as "
+        f"`advisory` at most). If `git diff --merge-base {FIXED_POINT}` is empty and "
+        f"there are no untracked files, check the current on-disk contents of files "
+        f"touched in `{FIXED_POINT}..HEAD` and report zero `blocking` findings when "
+        f"the working tree satisfies this axis (subject to any axis-specific "
+        f"exception below).\n"
         f"Efficiency & scope: focus strictly on changed hunks and read surrounding "
         f"lines only as needed; do not read entire large unchanged files."
     )
@@ -340,8 +366,19 @@ def build_review_axes():
                     f"missing rate limits on sensitive routes, and leaky error responses.\n"
                     f"Classify exploitable defects or broken security invariants as `blocking` "
                     f"(cite the violated invariant or OWASP/repo rule). Put defense-in-depth "
-                    f"suggestions in `advisory`. Call `finish` promptly once concrete findings "
-                    f"are verified. Do not modify any files."
+                    f"suggestions in `advisory`.\n"
+                    f"Committed-secrets exception (overrides the working-tree rule above): "
+                    f"also check commit diffs in `{FIXED_POINT}..HEAD` (e.g., via "
+                    f"`git log -p --no-merges {FIXED_POINT}..HEAD`) for real secrets, "
+                    f"credentials, API tokens, or private keys (ignore obvious test "
+                    f"fixtures or dummy placeholders). Removing a leaked secret from the "
+                    f"working tree does NOT remediate its exposure in git history; "
+                    f"classify any real secret committed in `{FIXED_POINT}..HEAD` as "
+                    f"`blocking` even if already removed on disk, citing secret exposure "
+                    f"in git history and requiring credential rotation/revocation and "
+                    f"history scrubbing.\n"
+                    f"Call `finish` promptly once concrete findings are verified. "
+                    f"Do not modify any files."
                 ),
             )
         )
@@ -481,6 +518,10 @@ async def run_loop(scope):
             (
                 "Apply ONLY the minimal changes required to resolve the blocking findings "
                 "below. Do not address advisory notes and do not refactor unrelated code.\n"
+                "Never rewrite git history (no `git commit --amend`, `rebase`, `reset`, "
+                "or history scrubbing): if a blocking finding involves a secret leaked in "
+                "git history, only remove it from working-tree files and leave credential "
+                "rotation and history scrubbing for human escalation.\n"
                 + (f"Spec pointer: `{SPEC_PATH}`\n" if SPEC_PATH else "")
                 + f"\n<blocking_findings>\n{blocking_text}\n</blocking_findings>"
             ),
