@@ -241,6 +241,56 @@ def test_gate_recovers_on_recheck():
     ]
 
 
+def test_gate_passed_true_with_nonzero_exit_code_fails_closed():
+    async def handler(role, prompt, schema, model, call_idx):
+        if role == "Gate R1 (Check)":
+            return {"passed": True, "exit_code": 1, "command": "pytest", "stderr_tail": "fake green"}
+        if role == "Gate Fixer R1":
+            return "Attempted fix."
+        if role == "Gate R1 (Re-check)":
+            return {"passed": True, "exit_code": 2, "command": "pytest", "stderr_tail": "still nonzero"}
+        raise AssertionError(f"Unexpected agent role: {role}")
+
+    result, calls, _, _, _ = _run_review_loop(
+        {"fixed_point": "main", "verify_cmd": "pytest"},
+        handler,
+    )
+
+    assert result["status"] == "GATE_FAILED"
+    assert result["round"] == 1
+    assert result["gate"]["exit_code"] == 2
+    assert [c["role"] for c in calls] == [
+        "Gate R1 (Check)",
+        "Gate Fixer R1",
+        "Gate R1 (Re-check)",
+    ]
+
+
+def test_gate_boolean_exit_code_fails_closed():
+    async def handler(role, prompt, schema, model, call_idx):
+        if role == "Gate R1 (Check)":
+            return {"passed": True, "exit_code": False, "command": "pytest", "stderr_tail": "bool exit"}
+        if role == "Gate Fixer R1":
+            return "Attempted fix."
+        if role == "Gate R1 (Re-check)":
+            return {"passed": True, "exit_code": False, "command": "pytest", "stderr_tail": "bool exit"}
+        raise AssertionError(f"Unexpected agent role: {role}")
+
+    result, calls, _, _, _ = _run_review_loop(
+        {"fixed_point": "main", "verify_cmd": "pytest"},
+        handler,
+    )
+
+    assert result["status"] == "GATE_FAILED"
+    assert result["round"] == 1
+    assert result["gate"]["exit_code"] is False
+    assert [c["role"] for c in calls] == [
+        "Gate R1 (Check)",
+        "Gate Fixer R1",
+        "Gate R1 (Re-check)",
+    ]
+
+
 def test_escalate_to_human_at_max_rounds_no_unreviewed_edits():
     blocking = _make_blocking(
         "src/auth.py", "40-52", "ADR-0001", "Fail-open fallback", "Return 401"

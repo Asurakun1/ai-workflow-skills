@@ -235,6 +235,15 @@ progress = {
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+def gate_ok(gate: dict) -> bool:
+    return (
+        isinstance(gate, dict)
+        and gate.get("passed") is True
+        and type(gate.get("exit_code")) is int
+        and gate.get("exit_code") == 0
+    )
+
+
 async def run_gate(round_num: int, label: str):
     if not VERIFY_CMD:
         log(f"Round {round_num} ({label}): verify_cmd is empty; skipping deterministic gate.")
@@ -381,7 +390,7 @@ async def run_loop(scope):
         progress["last_phase"] = f"Round {round_num}/{MAX_ROUNDS} — Deterministic Gate"
         phase(progress["last_phase"])
         gate = await run_gate(round_num, "Check")
-        if not gate["passed"]:
+        if not gate_ok(gate):
             log(f"Round {round_num} gate failed (exit {gate['exit_code']}); attempting one fix.")
             await agent(
                 (
@@ -394,7 +403,7 @@ async def run_loop(scope):
                 role=f"Gate Fixer R{round_num}",
             )
             gate = await run_gate(round_num, "Re-check")
-            if not gate["passed"]:
+            if not gate_ok(gate):
                 return {
                     "status": "GATE_FAILED",
                     "round": round_num,
